@@ -13,8 +13,6 @@ type UserService interface {
 	Login(email, password string) (string, error)
 	GetUserDetails(email string) (*model.User, error)
 	UpdateAvatar(userID int, avatarURL string) error
-	
-	// --- TAMBAHAN BARU ---
 	GetAllUsers() ([]model.User, error)
 	DeleteUser(id int) error
 }
@@ -27,26 +25,31 @@ func NewUserService(repo *repository.UserRepository) UserService {
 	return &userService{repo: repo}
 }
 
+// REGISTER
 func (s *userService) Register(user *model.User) error {
-	// Hash password sebelum disimpan
+	// HASHING PASSWORD (WAJIB)
 	hashedPwd, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
-	if err != nil { return err }
-	
+	if err != nil {
+		return err
+	}
 	user.Password = string(hashedPwd)
+	
 	return s.repo.Create(user)
 }
 
+// LOGIN
 func (s *userService) Login(email, password string) (string, error) {
-	// 1. Cari user berdasarkan email
 	user, err := s.repo.FindByEmail(email)
-	if err != nil { return "", errors.New("email atau password salah") }
-
-	// 2. Cek password
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
-		return "", errors.New("email atau password salah")
+	if err != nil {
+		return "", errors.New("User tidak ditemukan")
 	}
 
-	// 3. Generate Token JWT
+	// COMPARE HASH (WAJIB)
+	err = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password))
+	if err != nil {
+		return "", errors.New("Password salah")
+	}
+
 	return utils.GenerateToken(user.ID, user.Role)
 }
 
@@ -57,8 +60,6 @@ func (s *userService) GetUserDetails(email string) (*model.User, error) {
 func (s *userService) UpdateAvatar(userID int, avatarURL string) error {
 	return s.repo.UpdateAvatar(userID, avatarURL)
 }
-
-// --- IMPLEMENTASI BARU ---
 
 func (s *userService) GetAllUsers() ([]model.User, error) {
 	return s.repo.GetAll()

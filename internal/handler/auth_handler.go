@@ -21,35 +21,56 @@ func NewAuthHandler(service service.UserService) *AuthHandler {
 
 // REGISTER
 func (h *AuthHandler) Register(c *gin.Context) {
-	var user model.User
-	if err := c.ShouldBindJSON(&user); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	// Gunakan struct khusus untuk menangkap input
+	var input struct {
+		Name     string `json:"name" binding:"required"`
+		Email    string `json:"email" binding:"required,email"`
+		Password string `json:"password" binding:"required,min=6"`
+		NIM      string `json:"nim"`
+	}
+
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Data tidak valid: " + err.Error()})
 		return
 	}
+
+	user := model.User{
+		Name:     input.Name,
+		Email:    input.Email,
+		Password: input.Password, // Password mentah masuk ke sini
+		NIM:      input.NIM,
+		Role:     "student",
+	}
+
+	// Password akan di-hash di dalam service
 	if err := h.service.Register(&user); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Gagal registrasi (Email/NIM mungkin sudah ada)"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Gagal registrasi (Email/NIM mungkin sudah dipakai)"})
 		return
 	}
+
 	c.JSON(http.StatusCreated, gin.H{"message": "Registrasi berhasil"})
 }
 
 // LOGIN
 func (h *AuthHandler) Login(c *gin.Context) {
 	var input struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email    string `json:"email" binding:"required"`
+		Password string `json:"password" binding:"required"`
 	}
+
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Input salah"})
 		return
 	}
+
 	token, err := h.service.Login(input.Email, input.Password)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		// Error spesifik untuk frontend
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Email atau password salah"})
 		return
 	}
 	
-	// Kembalikan data user agar Frontend bisa menyimpan info (nama, role, avatar)
+	// Ambil data user
 	user, _ := h.service.GetUserDetails(input.Email)
 	
 	c.JSON(http.StatusOK, gin.H{
@@ -62,17 +83,18 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) UploadAvatar(c *gin.Context) {
 	file, err := c.FormFile("avatar")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "File tidak ditemukan"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "File tidak ada"})
 		return
 	}
 
-	userID := c.GetInt("user_id")
-	// Buat nama file unik: ID_UUID.ext
+	userIDFloat, _ := c.Get("user_id")
+	userID := int(userIDFloat.(float64))
+
 	filename := strconv.Itoa(userID) + "_" + uuid.New().String() + filepath.Ext(file.Filename)
 	path := "uploads/" + filename
 
 	if err := c.SaveUploadedFile(file, path); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menyimpan file"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal simpan gambar"})
 		return
 	}
 
@@ -82,29 +104,26 @@ func (h *AuthHandler) UploadAvatar(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"avatar_url": avatarURL})
 }
 
-// --- FITUR BARU: KELOLA PENGGUNA (ADMIN) ---
-
-// GetAllUsers: Mengambil daftar semua mahasiswa
+// ADMIN: GET ALL USERS
 func (h *AuthHandler) GetAllUsers(c *gin.Context) {
 	users, err := h.service.GetAllUsers()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil data user"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal ambil data"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": users})
 }
 
-// DeleteUser: Menghapus mahasiswa
+// ADMIN: DELETE USER
 func (h *AuthHandler) DeleteUser(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ID tidak valid"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID invalid"})
 		return
 	}
-	
 	if err := h.service.DeleteUser(id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menghapus user"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal hapus"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "User berhasil dihapus"})
+	c.JSON(http.StatusOK, gin.H{"message": "User dihapus"})
 }
