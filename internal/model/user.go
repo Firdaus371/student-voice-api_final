@@ -3,12 +3,15 @@ package model
 import "time"
 
 type User struct {
-	ID        int       `json:"id"`          // <--- PENTING: json:"id"
-	Name      string    `json:"name"`        // <--- PENTING: json:"name" (Huruf Kecil)
+	ID        int       `json:"id"`
+	Name      string    `json:"name"`
 	NIM       string    `json:"nim"`
 	Email     string    `json:"email"`
-	Password  string    `json:"-"`           // Password jangan dikirim ke frontend (-)
+	Password  string    `json:"-"`
 	Role      string    `json:"role"`
-	AvatarURL string    `json:"avatar_url"`  // <--- Perhatikan underscore ini
+	AvatarURL string    `json:"avatar_url"`
+	Phone     string    `json:"phone"`    // BARU
+	Prodi     string    `json:"prodi"`    // BARU
+	Gender    string    `json:"gender"`   // BARU
 	CreatedAt time.Time `json:"created_at"`
 }

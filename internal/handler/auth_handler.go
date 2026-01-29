@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/Firdaus371/student-voice-api/internal/model"
 	"github.com/Firdaus371/student-voice-api/internal/service"
@@ -19,14 +21,16 @@ func NewAuthHandler(service service.UserService) *AuthHandler {
 	return &AuthHandler{service: service}
 }
 
-// REGISTER
+// REGISTER - UPDATE: Menerima input lengkap dari form frontend
 func (h *AuthHandler) Register(c *gin.Context) {
-	// Gunakan struct khusus untuk menangkap input
 	var input struct {
 		Name     string `json:"name" binding:"required"`
 		Email    string `json:"email" binding:"required,email"`
 		Password string `json:"password" binding:"required,min=6"`
 		NIM      string `json:"nim"`
+		Phone    string `json:"phone"`    // Field Baru
+		Prodi    string `json:"prodi"`    // Field Baru
+		Gender   string `json:"gender"`   // Field Baru
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -37,12 +41,14 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	user := model.User{
 		Name:     input.Name,
 		Email:    input.Email,
-		Password: input.Password, // Password mentah masuk ke sini
+		Password: input.Password,
 		NIM:      input.NIM,
+		Phone:    input.Phone,
+		Prodi:    input.Prodi,
+		Gender:   input.Gender,
 		Role:     "student",
 	}
 
-	// Password akan di-hash di dalam service
 	if err := h.service.Register(&user); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Gagal registrasi (Email/NIM mungkin sudah dipakai)"})
 		return
@@ -65,14 +71,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	token, err := h.service.Login(input.Email, input.Password)
 	if err != nil {
-		// Error spesifik untuk frontend
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Email atau password salah"})
 		return
 	}
-	
-	// Ambil data user
+
 	user, _ := h.service.GetUserDetails(input.Email)
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user":  user,
@@ -87,9 +91,7 @@ func (h *AuthHandler) UploadAvatar(c *gin.Context) {
 		return
 	}
 
-	userIDFloat, _ := c.Get("user_id")
-	userID := int(userIDFloat.(float64))
-
+	userID := c.GetInt("user_id")
 	filename := strconv.Itoa(userID) + "_" + uuid.New().String() + filepath.Ext(file.Filename)
 	path := "uploads/" + filename
 
@@ -126,4 +128,52 @@ func (h *AuthHandler) DeleteUser(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "User dihapus"})
+}
+
+// --- FUNGSI BARU: UPDATE PROFILE LENGKAP ---
+func (h *AuthHandler) UpdateProfile(c *gin.Context) {
+	userID := c.GetInt("user_id")
+
+	// Ambil data form
+	name := c.PostForm("name")
+	nim := c.PostForm("nim")
+	email := c.PostForm("email")
+	phone := c.PostForm("phone")      
+	prodi := c.PostForm("prodi")      
+	gender := c.PostForm("gender")    
+	
+	oldPassword := c.PostForm("old_password") 
+	newPassword := c.PostForm("new_password") 
+
+	// Handle Foto (Opsional)
+	var avatarURL string
+	file, err := c.FormFile("avatar")
+	if err == nil {
+		ext := filepath.Ext(file.Filename)
+		filename := fmt.Sprintf("profile_%d_%d%s", userID, time.Now().UnixNano(), ext)
+		path := "/uploads/" + filename // Path absolut
+
+		if err := c.SaveUploadedFile(file, "."+path); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal simpan foto baru"})
+			return
+		}
+		avatarURL = path
+	}
+
+	// Panggil Service dengan parameter lengkap
+	err = h.service.UpdateProfile(userID, name, nim, email, oldPassword, newPassword, avatarURL, phone, prodi, gender)
+	
+	if err != nil {
+		// Kirim error bad request jika validasi gagal (misal password lama salah)
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Kirim data user terbaru agar frontend bisa update localStorage
+	updatedUser, _ := h.service.GetUserDetails(email)
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Profil berhasil diperbarui",
+		"user":    updatedUser,
+	})
 }

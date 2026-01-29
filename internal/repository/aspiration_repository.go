@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Firdaus371/student-voice-api/internal/model"
+	"github.com/lib/pq" // WAJIB untuk menangani array PostgreSQL
 )
 
 type AspirationRepository struct {
@@ -15,35 +16,50 @@ func NewAspirationRepository(db *sql.DB) *AspirationRepository {
 	return &AspirationRepository{DB: db}
 }
 
+// 1. CREATE: Menyimpan aspirasi beserta array foto
 func (r *AspirationRepository) Create(asp *model.Aspiration) error {
-	query := `INSERT INTO aspirations (title, content, category, is_anonymous, status, user_id) VALUES ($1, $2, $3, $4, $5, $6)`
-	_, err := r.DB.Exec(query, asp.Title, asp.Content, asp.Category, asp.IsAnonymous, "Menunggu Tinjauan", asp.UserID)
+	query := `INSERT INTO aspirations (title, content, category, is_anonymous, status, user_id, image_urls) 
+              VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	
+	_, err := r.DB.Exec(query, 
+		asp.Title, 
+		asp.Content, 
+		asp.Category, 
+		asp.IsAnonymous, 
+		"Menunggu Tinjauan", 
+		asp.UserID, 
+		pq.Array(asp.ImageURLs),
+	)
 	return err
 }
 
+// 2. GET ALL: Mengambil data aspirasi lengkap dengan identitas pengirim (JOIN users)
+// UPDATE: Menambahkan kolom response_image_url
 func (r *AspirationRepository) GetAll() ([]model.Aspiration, error) {
-	// Query dengan casting ::int agar aman dibaca Go
 	query := `
 		SELECT 
-			a.id, a.title, a.content, a.category, a.is_anonymous, a.status, a.created_at, 
+			a.id, a.title, a.content, a.category, a.is_anonymous, a.status, a.created_at, a.image_urls,
+			u.name as user_name, u.nim as user_nim,
 			(SELECT COUNT(*) FROM votes v WHERE v.aspiration_id = a.id)::int as vote_count,
-			COALESCE((SELECT message FROM aspiration_responses ar WHERE ar.aspiration_id = a.id LIMIT 1), '') as response
+			COALESCE((SELECT message FROM aspiration_responses ar WHERE ar.aspiration_id = a.id LIMIT 1), '') as response,
+			COALESCE((SELECT image_url FROM aspiration_responses ar WHERE ar.aspiration_id = a.id LIMIT 1), '') as response_image_url
 		FROM aspirations a
-		ORDER BY vote_count DESC, a.created_at DESC
+		JOIN users u ON a.user_id = u.id
+		ORDER BY a.created_at DESC
 	`
 
 	rows, err := r.DB.Query(query)
 	if err != nil { return nil, err }
 	defer rows.Close()
 
-	// Inisialisasi slice kosong agar return [] bukan null saat data kosong
 	aspirations := []model.Aspiration{}
-	
 	for rows.Next() {
 		var asp model.Aspiration
 		err := rows.Scan(
 			&asp.ID, &asp.Title, &asp.Content, &asp.Category, &asp.IsAnonymous, &asp.Status, &asp.CreatedAt, 
-			&asp.VoteCount, &asp.Response,
+			pq.Array(&asp.ImageURLs),
+			&asp.UserName, &asp.UserNIM,
+			&asp.VoteCount, &asp.Response, &asp.ResponseImageURL, // UPDATE: Scan kolom baru
 		)
 		if err != nil {
 			fmt.Println("❌ Error Scan Row:", err)
@@ -54,19 +70,26 @@ func (r *AspirationRepository) GetAll() ([]model.Aspiration, error) {
 	return aspirations, nil
 }
 
+// 3. GET BY ID: Detail aspirasi tunggal dengan JOIN users
+// UPDATE: Menambahkan kolom response_image_url
 func (r *AspirationRepository) GetByID(id int) (*model.Aspiration, error) {
 	query := `
 		SELECT 
-			a.id, a.title, a.content, a.category, a.is_anonymous, a.status, a.created_at, 
+			a.id, a.title, a.content, a.category, a.is_anonymous, a.status, a.created_at, a.image_urls,
+			u.name as user_name, u.nim as user_nim,
 			(SELECT COUNT(*) FROM votes v WHERE v.aspiration_id = a.id)::int as vote_count,
-			COALESCE((SELECT message FROM aspiration_responses ar WHERE ar.aspiration_id = a.id LIMIT 1), '') as response
+			COALESCE((SELECT message FROM aspiration_responses ar WHERE ar.aspiration_id = a.id LIMIT 1), '') as response,
+			COALESCE((SELECT image_url FROM aspiration_responses ar WHERE ar.aspiration_id = a.id LIMIT 1), '') as response_image_url
 		FROM aspirations a
+		JOIN users u ON a.user_id = u.id
 		WHERE a.id = $1
 	`
 	var asp model.Aspiration
 	err := r.DB.QueryRow(query, id).Scan(
 		&asp.ID, &asp.Title, &asp.Content, &asp.Category, &asp.IsAnonymous, &asp.Status, &asp.CreatedAt, 
-		&asp.VoteCount, &asp.Response,
+		pq.Array(&asp.ImageURLs),
+		&asp.UserName, &asp.UserNIM,
+		&asp.VoteCount, &asp.Response, &asp.ResponseImageURL, // UPDATE: Scan kolom baru
 	)
 	if err != nil {
 		if err == sql.ErrNoRows { return nil, errors.New("aspirasi tidak ditemukan") }
@@ -80,9 +103,14 @@ func (r *AspirationRepository) UpdateStatus(id int, newStatus string) error {
 	return err
 }
 
-func (r *AspirationRepository) Reply(aspirationID int, message string, adminID int) error {
-	_, err := r.DB.Exec("INSERT INTO aspiration_responses (aspiration_id, admin_id, message) VALUES ($1, $2, $3)", aspirationID, adminID, message)
+// UPDATE: Menambahkan parameter imageURL
+func (r *AspirationRepository) Reply(aspirationID int, message string, imageURL string, adminID int) error {
+	// Masukkan image_url ke database
+	query := "INSERT INTO aspiration_responses (aspiration_id, admin_id, message, image_url) VALUES ($1, $2, $3, $4)"
+	_, err := r.DB.Exec(query, aspirationID, adminID, message, imageURL)
 	if err != nil { return err }
+	
+	// Update status jadi selesai/ditindaklanjuti
 	_, err = r.DB.Exec("UPDATE aspirations SET status = 'Sedang Ditindaklanjuti' WHERE id = $1", aspirationID)
 	return err
 }
@@ -92,10 +120,8 @@ func (r *AspirationRepository) Delete(id int) error {
 	return err
 }
 
-// === BAGIAN INI SANGAT PENTING ===
-// Pastikan ada `json:"..."` di SEMUA field agar Frontend bisa membacanya
 type DashboardStats struct {
-	TotalAspirations int    `json:"total_aspirations"` // <--- Wajib ada tag json
+	TotalAspirations int    `json:"total_aspirations"` 
 	TotalCompleted   int    `json:"total_completed"`
 	TotalPending     int    `json:"total_pending"`
 	TopCategory      string `json:"top_category"`
@@ -105,17 +131,12 @@ type DashboardStats struct {
 
 func (r *AspirationRepository) GetStats() (*DashboardStats, error) {
 	var stats DashboardStats
-
-	// Hitung Statistik
 	r.DB.QueryRow("SELECT COUNT(*) FROM aspirations").Scan(&stats.TotalAspirations)
 	r.DB.QueryRow("SELECT COUNT(*) FROM aspirations WHERE status = 'Selesai'").Scan(&stats.TotalCompleted)
 	r.DB.QueryRow("SELECT COUNT(*) FROM aspirations WHERE status = 'Menunggu Tinjauan'").Scan(&stats.TotalPending)
-	
-	// Cari Kategori Terbanyak
 	err := r.DB.QueryRow("SELECT category FROM aspirations GROUP BY category ORDER BY COUNT(*) DESC LIMIT 1").Scan(&stats.TopCategory)
 	if err != nil { stats.TopCategory = "-" }
 
-	// Cari Juara Vote
 	queryTopVote := `
 		SELECT a.title, COUNT(v.id) as total_vote
 		FROM aspirations a
@@ -129,7 +150,6 @@ func (r *AspirationRepository) GetStats() (*DashboardStats, error) {
 		stats.MostVotedTitle = "Belum ada vote"
 		stats.MostVotedTotal = 0
 	}
-
 	return &stats, nil
 }
 
