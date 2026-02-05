@@ -3,9 +3,29 @@ package routes
 import (
 	"github.com/Firdaus371/student-voice-api/internal/handler"
 	"github.com/Firdaus371/student-voice-api/internal/middleware"
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+
+	// --- SWAGGER ---
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
+	_ "github.com/Firdaus371/student-voice-api/docs" // Folder docs hasil generate swag init
 )
+
+// Manual CORS Middleware
+func CORSMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, PATCH, DELETE")
+
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(204)
+			return
+		}
+		c.Next()
+	}
+}
 
 func RegisterRoutes(
 	r *gin.Engine,
@@ -13,29 +33,20 @@ func RegisterRoutes(
 	voteHandler *handler.VoteHandler,
 	authHandler *handler.AuthHandler,
 ) {
-	// CORS
-	config := cors.DefaultConfig()
-	config.AllowAllOrigins = true
-	config.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization"}
-	config.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
-	r.Use(cors.New(config))
-
-	// STATIC FILES
+	r.Use(CORSMiddleware())
 	r.Static("/uploads", "./uploads")
+
+	// --- RUTE SWAGGER (BUKU MENU) ---
+	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
 	// AUTH ROUTES
 	auth := r.Group("/auth")
 	{
 		auth.POST("/register", authHandler.Register)
+		auth.POST("/verify-otp", authHandler.VerifyOTP)
 		auth.POST("/login", authHandler.Login)
-
-		// Protected User Routes
 		auth.POST("/upload-avatar", middleware.AuthMiddleware(), authHandler.UploadAvatar)
-		
-		// RUTE BARU: EDIT PROFILE
 		auth.PUT("/profile", middleware.AuthMiddleware(), authHandler.UpdateProfile)
-
-		// Admin Routes
 		auth.GET("/users", middleware.AuthMiddleware(), middleware.AdminOnly(), authHandler.GetAllUsers)
 		auth.DELETE("/users/:id", middleware.AuthMiddleware(), middleware.AdminOnly(), authHandler.DeleteUser)
 	}

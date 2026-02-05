@@ -1,22 +1,27 @@
 package middleware
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 
-	"github.com/Firdaus371/student-voice-api/pkg/utils" // Pastikan path ini benar sesuai modul Mas
+	"github.com/Firdaus371/student-voice-api/pkg/utils" 
 	"github.com/gin-gonic/gin"
 )
 
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// --- BYPASS OPTIONS REQUEST (JURUS ANTI-BLOKIR) ---
+		// Browser akan mengirim "OPTIONS" untuk cek izin. 
+		// Kita harus loloskan ini tanpa cek token.
+		if c.Request.Method == "OPTIONS" {
+			c.Next()
+			return
+		}
+
 		// 1. Ambil Header Authorization
 		authHeader := c.GetHeader("Authorization")
-		fmt.Println("\n🕵️ [MIDDLEWARE CHECK] Header:", authHeader) // LOG 1
-
+		
 		if authHeader == "" {
-			fmt.Println("❌ Error: Header Authorization Kosong")
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header is required"})
 			c.Abort()
 			return
@@ -25,26 +30,21 @@ func AuthMiddleware() gin.HandlerFunc {
 		// 2. Pisahkan "Bearer" dan "Token"
 		parts := strings.Split(authHeader, " ")
 		if len(parts) != 2 || parts[0] != "Bearer" {
-			fmt.Println("❌ Error: Format Header Salah (Harus 'Bearer <token>')")
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization format must be Bearer {token}"})
 			c.Abort()
 			return
 		}
 
 		tokenString := parts[1]
-		fmt.Println("🔑 [MIDDLEWARE] Token String:", tokenString) // LOG 2
 
 		// 3. Validasi Token
 		claims, err := utils.ValidateToken(tokenString)
 		if err != nil {
-			fmt.Println("❌ Error Validasi Token:", err) // LOG 3 (PENTING!)
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
 			c.Abort()
 			return
 		}
 
-		fmt.Println("✅ [MIDDLEWARE] Sukses! User ID:", claims.UserID)
-		
 		// 4. Simpan User ID ke Context
 		c.Set("user_id", claims.UserID)
 		c.Set("role", claims.Role)
@@ -52,7 +52,6 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// Middleware Admin (Opsional, biarkan saja kalau sudah ada)
 func AdminOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		role, exists := c.Get("role")
